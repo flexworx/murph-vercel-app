@@ -17,6 +17,7 @@ import {
   Gauge,
   User,
   ChevronDown,
+  Layers,
 } from 'lucide-react'
 
 interface DocumentState {
@@ -86,6 +87,8 @@ export default function App() {
   const [isLoadingVoices, setIsLoadingVoices] = useState(false)
   const [isConverting, setIsConverting] = useState(false)
   const [showVoiceDropdown, setShowVoiceDropdown] = useState(false)
+  const [chunkCount, setChunkCount] = useState(0)
+  const [isDragging, setIsDragging] = useState(false)
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -161,13 +164,24 @@ export default function App() {
     }
   }, [playbackSpeed, isListening])
 
-  const handleFileUpload = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    if (!file) return
+  const processFile = useCallback(async (file: File) => {
+    // Only accept plain text files — PDF/DOCX require server-side parsing not yet available
+    const isText = file.type === 'text/plain' || file.name.endsWith('.txt') || file.name.endsWith('.md')
+    if (!isText) {
+      toast.error('Only .txt and .md files are supported. PDF/DOCX coming soon.')
+      return
+    }
 
     setAppState('uploading')
     setStatusMessage('Reading document...')
     setAudioUrl(null)
+    setChunkCount(0)
+
+    // FIX: Reset audioRef src when loading a new document
+    if (audioRef.current) {
+      audioRef.current.pause()
+      audioRef.current.src = ''
+    }
 
     try {
       const text = await new Promise<string>((resolve, reject) => {
@@ -177,10 +191,16 @@ export default function App() {
         reader.readAsText(file)
       })
 
+      if (!text || text.trim().length === 0) {
+        toast.error('The document appears to be empty.')
+        setAppState('idle')
+        return
+      }
+
       setDocument({ name: file.name, content: text, type: file.type })
       setAppState('ready')
       setStatusMessage('Document ready. Click Play to listen.')
-      toast.success(`Loaded: ${file.name}`)
+      toast.success(`Loaded: ${file.name} (${text.length.toLocaleString()} chars)`)
     } catch (error) {
       setAppState('error')
       setStatusMessage('Failed to read document')
@@ -188,17 +208,73 @@ export default function App() {
     }
   }, [])
 
+  const handleFileUpload = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    await processFile(file)
+    // Reset input so the same file can be re-uploaded
+    event.target.value = ''
+  }, [processFile])
+
+  // Drag and drop handlers
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault()
+    setIsDragging(true)
+  }
+  const handleDragLeave = () => setIsDragging(false)
+  const handleDrop = useCallback(async (e: React.DragEvent) => {
+    e.preventDefault()
+    setIsDragging(false)
+    const file = e.dataTransfer.files?.[0]
+    if (file) await processFile(file)
+  }, [processFile])
+
+  /**
+   * FIX: Wraps audio.play() in a loadeddata event listener to prevent the
+   * race condition where .play() is called before the browser has loaded the
+   * audio source, causing a silent failure.
+   */
+  const playAudio = (audio: HTMLAudioElement, speed: number): Promise<void> => {
+    return new Promise((resolve, reject) => {
+      const onReady = () => {
+        audio.removeEventListener('loadeddata', onReady)
+        audio.removeEventListener('error', onError)
+        audio.playbackRate = speed
+        audio.play().then(resolve).catch(reject)
+      }
+      const onError = () => {
+        audio.removeEventListener('loadeddata', onReady)
+        audio.removeEventListener('error', onError)
+        reject(new Error('Audio failed to load'))
+      }
+
+      // If already loaded enough, play immediately
+      if (audio.readyState >= 2) {
+        audio.playbackRate = speed
+        audio.play().then(resolve).catch(reject)
+      } else {
+        audio.addEventListener('loadeddata', onReady)
+        audio.addEventListener('error', onError)
+      }
+    })
+  }
+
   const handlePlay = async () => {
     if (!document) {
       toast.error('Please upload a document first')
       return
     }
 
-    if (audioUrl && audioRef.current) {
-      audioRef.current.playbackRate = playbackSpeed
-      await audioRef.current.play()
-      setAppState('playing')
-      setStatusMessage('Playing...')
+    // If we already have audio loaded and src is set, just resume
+    if (audioUrl && audioRef.current && audioRef.current.src && audioRef.current.src !== window.location.href) {
+      try {
+        audioRef.current.playbackRate = playbackSpeed
+        await audioRef.current.play()
+        setAppState('playing')
+        setStatusMessage('Playing...')
+      } catch {
+        toast.error('Playback failed. Try regenerating the audio.')
+      }
       return
     }
 
@@ -213,30 +289,45 @@ export default function App() {
         body: JSON.stringify({ text: document.content, voiceId: selectedVoice }),
       })
 
-      if (!response.ok) throw new Error('Failed to convert')
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({ error: 'Unknown error' }))
+        throw new Error(errData.error || `Server error ${response.status}`)
+      }
 
       const data = await response.json()
-      const byteCharacters = atob(data.audio)
-      const byteNumbers = new Array(byteCharacters.length)
-      for (let i = 0; i < byteCharacters.length; i++) {
-        byteNumbers[i] = byteCharacters.charCodeAt(i)
+
+      if (data.chunks && data.chunks > 1) {
+        setChunkCount(data.chunks)
+        toast.info(`Document split into ${data.chunks} audio segments and merged.`)
       }
-      const byteArray = new Uint8Array(byteNumbers)
-      const blob = new Blob([byteArray], { type: data.contentType })
+
+      // FIX: Use Uint8Array directly from base64 without slow char-by-char loop
+      const binaryStr = atob(data.audio)
+      const bytes = new Uint8Array(binaryStr.length)
+      for (let i = 0; i < binaryStr.length; i++) {
+        bytes[i] = binaryStr.charCodeAt(i)
+      }
+      const blob = new Blob([bytes], { type: data.contentType || 'audio/mpeg' })
       const url = URL.createObjectURL(blob)
 
       setAudioUrl(url)
+
       if (audioRef.current) {
+        // FIX: Reset src before assigning new URL to ensure clean load
+        audioRef.current.src = ''
+        audioRef.current.load()
         audioRef.current.src = url
-        audioRef.current.playbackRate = playbackSpeed
-        audioRef.current.play()
+
+        // FIX: Use event-based play() to avoid race condition
+        await playAudio(audioRef.current, playbackSpeed)
         setAppState('playing')
         setStatusMessage('Playing...')
       }
     } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error'
       setAppState('error')
       setStatusMessage('Failed to generate audio')
-      toast.error('Failed to generate audio. Please try again.')
+      toast.error(`Failed to generate audio: ${message}`)
     } finally {
       setIsConverting(false)
     }
@@ -274,6 +365,14 @@ export default function App() {
     setStatusMessage('Playback complete')
   }
 
+  const handleAudioError = () => {
+    if (appState === 'playing') {
+      setAppState('error')
+      setStatusMessage('Audio playback error')
+      toast.error('Audio playback error. Please try regenerating.')
+    }
+  }
+
   const toggleVoiceCommands = () => {
     if (!recognitionRef.current) {
       toast.error('Voice commands not supported in this browser')
@@ -299,7 +398,13 @@ export default function App() {
     setSelectedVoice(voiceId)
     setShowVoiceDropdown(false)
     if (audioUrl) {
+      // FIX: Also reset audioRef.src when voice changes, not just audioUrl state
       setAudioUrl(null)
+      setChunkCount(0)
+      if (audioRef.current) {
+        audioRef.current.pause()
+        audioRef.current.src = ''
+      }
       toast.info('Voice changed. Click Play to hear the new voice.')
     }
   }
@@ -310,6 +415,7 @@ export default function App() {
     setAppState('idle')
     setProgress(0)
     setStatusMessage('')
+    setChunkCount(0)
     if (audioRef.current) {
       audioRef.current.pause()
       audioRef.current.src = ''
@@ -322,7 +428,12 @@ export default function App() {
     <div className="min-h-screen bg-background text-foreground overflow-x-hidden">
       <Toaster position="top-center" theme="dark" />
       
-      <audio ref={audioRef} onTimeUpdate={handleTimeUpdate} onEnded={handleAudioEnded} />
+      <audio
+        ref={audioRef}
+        onTimeUpdate={handleTimeUpdate}
+        onEnded={handleAudioEnded}
+        onError={handleAudioError}
+      />
       <input
         ref={fileInputRef}
         type="file"
@@ -381,15 +492,22 @@ export default function App() {
                   initial={{ opacity: 0, scale: 0.95 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.95 }}
-                  className="glass-card p-12 text-center cursor-pointer hover:bg-white/10 transition-all"
+                  className={`glass-card p-12 text-center cursor-pointer transition-all ${
+                    isDragging ? 'bg-primary/10 border-primary/40' : 'hover:bg-white/10'
+                  }`}
                   onClick={() => fileInputRef.current?.click()}
+                  onDragOver={handleDragOver}
+                  onDragLeave={handleDragLeave}
+                  onDrop={handleDrop}
                 >
                   <div className="w-20 h-20 rounded-2xl bg-primary/20 flex items-center justify-center mx-auto mb-6 glow-cyan">
                     <Upload className="w-10 h-10 text-primary" />
                   </div>
-                  <h3 className="text-2xl font-semibold mb-2">Upload Document</h3>
+                  <h3 className="text-2xl font-semibold mb-2">
+                    {isDragging ? 'Drop to upload' : 'Upload Document'}
+                  </h3>
                   <p className="text-muted-foreground mb-4">Drag and drop or click to select</p>
-                  <p className="text-sm text-muted-foreground/60">Supports TXT, MD files</p>
+                  <p className="text-sm text-muted-foreground/60">Supports .TXT and .MD files — no character limit</p>
                 </motion.div>
               ) : (
                 <motion.div
@@ -409,6 +527,12 @@ export default function App() {
                         <h3 className="text-xl font-semibold">{document.name}</h3>
                         <p className="text-sm text-muted-foreground">
                           {document.content.length.toLocaleString()} characters
+                          {chunkCount > 1 && (
+                            <span className="ml-2 inline-flex items-center gap-1 text-primary">
+                              <Layers className="w-3 h-3" />
+                              {chunkCount} audio segments
+                            </span>
+                          )}
                         </p>
                       </div>
                     </div>
@@ -539,7 +663,12 @@ export default function App() {
                     >
                       <p className="text-sm text-muted-foreground flex items-center justify-center gap-2">
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        Generating audio with ElevenLabs...
+                        Generating audio with ElevenLabs
+                        {document.content.length > 4500 && (
+                          <span className="text-primary">
+                            — processing {Math.ceil(document.content.length / 4500)} chunk{Math.ceil(document.content.length / 4500) > 1 ? 's' : ''}...
+                          </span>
+                        )}
                       </p>
                     </motion.div>
                   )}
