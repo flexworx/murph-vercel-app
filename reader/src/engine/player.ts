@@ -147,10 +147,14 @@ export class Player {
   }
 
   /** Says a short message (e.g. "You're on page 4") without moving the reading position. */
-  private announcing = false;
+  /** Id of the announcement currently speaking (0 = none). Each announcement only clears its own id. */
+  private activeAnnouncement = 0;
+  private announcementSeq = 0;
+  private get announcing(): boolean { return this.activeAnnouncement !== 0; }
   async announce(text: string): Promise<void> {
-    this.announcing = true;
-    try { await this.announceInner(text); } finally { this.announcing = false; }
+    const id = ++this.announcementSeq;
+    this.activeAnnouncement = id;
+    try { await this.announceInner(text); } finally { if (this.activeAnnouncement === id) this.activeAnnouncement = 0; }
   }
   private async announceInner(text: string): Promise<void> {
     const wasPlaying = this._state === 'playing' || this._state === 'loading';
