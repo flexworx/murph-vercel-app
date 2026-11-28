@@ -39,7 +39,9 @@ Apply, then reboot.
 ```bash
 dmesg | grep -i -e "AMD-Vi" -e "IOMMU" | head -5
 ```
-✅ **Checkpoint:** you see at least one line containing `AMD-Vi` (for example `AMD-Vi: Interrupt remapping enabled`). If nothing prints, do A1 first.
+✅ **Checkpoint:** you see at least one line containing `AMD-Vi` **and** `enabled` (for example `AMD-Vi: Interrupt remapping enabled`).
+- If a line says **`disabled`**, stop and send me a screenshot of that output plus this command's output: `cat /proc/cmdline`
+- If nothing prints, do A1 first.
 
 ### A4. Find the GPU's ID
 ```bash
@@ -53,7 +55,15 @@ Write down two things from **your** output (yours may differ from the example):
 - the **slot** at the start, for example `41:00.0`
 - the **ID** in the last brackets, for example `10de:26b9`
 
+⚠️ **Stop and send me a screenshot if you see more than one NVIDIA card**, meaning lines whose numbers before the dot differ (for example `41:00.0` and `c1:00.0`). The next step switches off the NVIDIA driver for the whole server, and that would break a second card the server uses for itself.
+
 ### A5. Reserve the GPU for virtual machines
+First, check whether this server already reserves other devices for VMs:
+```bash
+cat /etc/modprobe.d/vfio.conf 2>/dev/null || echo "no existing vfio.conf"
+```
+✅ **Checkpoint:** it prints exactly `no existing vfio.conf`. If it prints **anything else**, stop and send me a screenshot. The next command would overwrite that file and could break another VM.
+
 Replace `10de:26b9` with **your ID** from A4, then paste:
 ```bash
 GPU_ID=10de:26b9
@@ -73,6 +83,18 @@ After about 3 to 5 minutes, log back in and open **>_ Shell** again. Replace `41
 lspci -nnk -s 41:00.0
 ```
 ✅ **Checkpoint:** the output includes `Kernel driver in use: vfio-pci`.
+
+### A7. Check nothing else is tied to the GPU
+A GPU can be grouped with other devices, and the VM can only take the GPU if those devices are free too. Replace `41:00.0` with **your slot**:
+```bash
+GPU_SLOT=41:00.0
+for d in /sys/bus/pci/devices/0000:$GPU_SLOT/iommu_group/devices/*; do lspci -nnk -s ${d##*/}; echo; done
+```
+✅ **Checkpoint:** each device listed is one of these:
+- the NVIDIA card at your slot, showing `Kernel driver in use: vfio-pci`, or
+- a **PCI bridge** (these are fine).
+
+If anything else appears, such as a network card, a disk controller or a USB controller, **stop and send me a screenshot**. Don't continue to Part B.
 
 ---
 
