@@ -91,3 +91,10 @@ describe('validateCommand (model replies)', () => {
     expect(validateCommand('pause')).toBeNull();
   });
 });
+
+describe('reminder wording', () => {
+  it('"half an hour" is 30 minutes and "an hour" is 60', () => {
+    expect(parseReminder('remind me in half an hour', NOW)?.dueAt).toBe(NOW.getTime() + 30 * 60_000);
+    expect(parseReminder('remind me in an hour to stretch', NOW)).toEqual({ dueAt: NOW.getTime() + 60 * 60_000, message: 'stretch' });
+  });
+});

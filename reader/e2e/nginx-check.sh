@@ -12,6 +12,8 @@ env = {'KOKORO_UPSTREAM': '127.0.0.1:8787', 'WHISPER_UPSTREAM': '127.0.0.1:8787'
 t = open(src).read()
 for k, v in env.items(): t = t.replace('${%s}' % k, v)
 assert not re.search(r'\$\{[A-Z_]+\}', t), 'unfilled template variable'
+# Local nginx (Ubuntu 1.24) predates `server … resolve`; the test upstream is a fixed IP, so drop it here only.
+t = t.replace(' resolve;', ';').replace('resolver 127.0.0.11 valid=10s ipv6=off;', '')
 t = t.replace('listen 8080;', 'listen 127.0.0.1:8790;').replace('root /usr/share/nginx/html;', f'root {root};')
 open(out, 'w').write(t)
 PY

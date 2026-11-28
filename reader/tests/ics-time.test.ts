@@ -35,3 +35,14 @@ describe('time', () => {
     expect(clampRate(1.26)).toBe(1.3);
   });
 });
+
+describe('ics folding with emoji', () => {
+  it('never splits a surrogate pair across lines', () => {
+    const lines = fold('SUMMARY:' + '😀'.repeat(40)).split('\r\n');
+    for (const l of lines) {
+      const body = l.startsWith(' ') ? l.slice(1) : l;
+      expect(/^[\uDC00-\uDFFF]/.test(body) || /[\uD800-\uDBFF]$/.test(body)).toBe(false);
+      expect(new TextEncoder().encode(l).length).toBeLessThanOrEqual(75);
+    }
+  });
+});

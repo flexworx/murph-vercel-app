@@ -1,9 +1,10 @@
 // Builds the test documents (all fictional text): TXT, Markdown, DOCX and a 120-page PDF.
+import { fileURLToPath } from 'node:url';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 
-const dir = path.join(path.dirname(new URL(import.meta.url).pathname), 'fixtures');
+const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 mkdirSync(dir, { recursive: true });
 
 writeFileSync(path.join(dir, 'sample.txt'), `THE LIGHTHOUSE

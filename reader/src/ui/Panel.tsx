@@ -19,6 +19,7 @@ export function Panel(props: {
   onAddReminder: (r: { message: string; dueAt: number; linkToPosition: boolean }) => void;
   onDeleteReminder: (id: string) => void;
   onIcs: (r: Reminder) => void;
+  onJumpReminder: (r: Reminder) => void;
   onExport: (format: 'md' | 'txt') => void;
   onSummarize: () => void;
   canSummarize: boolean;
@@ -140,7 +141,7 @@ function Reminders(props: Parameters<typeof Panel>[0]) {
           <li key={r.id} className="item">
             <div><strong>{new Date(r.dueAt).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</strong> {r.message}</div>
             <div className="row">
-              {r.sentenceId && <button onClick={() => props.onJump(r.sentenceId!)}>Go to place</button>}
+              {r.sentenceId && <button onClick={() => props.onJumpReminder(r)}>Go to place</button>}
               <button onClick={() => props.onIcs(r)}>.ics</button>
               <button onClick={() => props.onDeleteReminder(r.id)}>Delete</button>
             </div>

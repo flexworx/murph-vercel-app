@@ -37,6 +37,9 @@ export default function App() {
 
   // Open document
   const [doc, setDoc] = useState<StoredDoc | null>(null);
+  const docIdRef = useRef<string | null>(null); // the open document right now, for async results
+  docIdRef.current = doc?.id ?? null;
+  const summaryReq = useRef(0);
   const [seg, setSeg] = useState<Segmented | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [word, setWord] = useState<{ charIndex: number; length: number } | null>(null);
@@ -150,14 +153,17 @@ export default function App() {
     setNotes(n); setHighlights(h); setReminders(r);
   }, []);
 
-  const openDoc = useCallback(async (id: string) => {
+  const openDoc = useCallback(async (id: string, startSentenceId?: string) => {
     try {
       const d = await docs.get(id);
       if (!d) { show('That document is no longer on this device.', 'error'); return refreshLibrary(); }
       const s = segment(d.blocks);
       const p = await progressStore.get(id);
+      summaryReq.current++;
+      docIdRef.current = d.id;
       setDoc(d); setSeg(s); setSummary(null); setSearch(''); setSelection(null);
-      player.load(s, p?.sentenceId ?? null);
+      const start = startSentenceId ?? p?.sentenceId ?? null;
+      player.load(s, start);
       if (p) {
         player.setRate(p.rate); update({ rate: p.rate });
         if (p.engine === 'kokoro' && kokoroOnline && p.voice) update({ engine: 'kokoro', kokoroVoice: p.voice });
@@ -167,12 +173,21 @@ export default function App() {
       await docs.touch(id);
       document.title = `${d.title} · Murph Reader`;
       window.scrollTo(0, 0);
-      if (p) setTimeout(() => document.querySelector(`[data-sid="${p.sentenceId}"]`)?.scrollIntoView({ block: 'center' }), 50);
+      if (start) setTimeout(() => document.querySelector(`[data-sid="${start}"]`)?.scrollIntoView({ block: 'center' }), 50);
     } catch (err) {
       console.error('App.openDoc: failed', { docId: id, message: (err as Error).message });
       show("Couldn't open that document.", 'error');
     }
   }, [player, kokoroOnline, update, loadAnnotations, refreshLibrary, show]);
+
+  /** "Go to place" on a reminder: open its document (if another one is open) at the linked sentence. */
+  const goToReminder = useCallback((r: Reminder) => {
+    if (!r.docId || !r.sentenceId) return;
+    if (docIdRef.current === r.docId) { player.seek(r.sentenceId, false); document.querySelector(`[data-sid="${r.sentenceId}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    else openDoc(r.docId, r.sentenceId);
+  }, [player, openDoc]);
+  const goToReminderRef = useRef(goToReminder);
+  goToReminderRef.current = goToReminder;
 
   const closeDoc = useCallback(() => {
     player.stop();
@@ -188,6 +203,7 @@ export default function App() {
     setBusy(`Opening ${file.name}…`);
     try {
       const { type, blocks } = await parseFile(file, setBusy, importAbort.current.signal);
+      importAbort.current?.signal.throwIfAborted(); // Cancel also stops Word, Markdown and text imports
       const text = blocks.map((b) => b.text).join('\n');
       const id = await contentId(text);
       const existing = await docs.get(id);
@@ -254,7 +270,7 @@ export default function App() {
     const r = range ?? (activeId ? { startId: activeId, endId: activeId, text: seg.sentences[order.get(activeId) ?? 0].text } : null);
     if (!r) return;
     const h: Highlight = { id: newId('hl'), docId: doc.id, sentenceId: r.startId, endSentenceId: r.endId, quote: r.text, color, createdAt: Date.now() };
-    try { await hlStore.put(h); setHighlights((x) => [...x, h]); window.getSelection()?.removeAllRanges(); setSelection(null); }
+    try { await hlStore.put(h); if (docIdRef.current === h.docId) setHighlights((x) => [...x, h]); window.getSelection()?.removeAllRanges(); setSelection(null); }
     catch (err) { console.error('App.addHighlight: save failed', { message: (err as Error).message }); show('Could not save the highlight.', 'error'); }
   }, [doc, seg, activeId, order, show]);
 
@@ -263,7 +279,7 @@ export default function App() {
     const r = range ?? (activeId ? { startId: activeId, endId: activeId, text: seg.sentences[order.get(activeId) ?? 0].text } : null);
     if (!r) return;
     const n: Note = { id: newId('note'), docId: doc.id, sentenceId: r.startId, endSentenceId: r.endId, quote: r.text, text, createdAt: Date.now(), updatedAt: Date.now() };
-    try { await noteStore.put(n); setNotes((x) => [...x, n]); window.getSelection()?.removeAllRanges(); setSelection(null); }
+    try { await noteStore.put(n); if (docIdRef.current === n.docId) setNotes((x) => [...x, n]); window.getSelection()?.removeAllRanges(); setSelection(null); }
     catch (err) { console.error('App.addNote: save failed', { message: (err as Error).message }); show('Could not save the note.', 'error'); }
   }, [doc, seg, activeId, order, show]);
 
@@ -284,7 +300,7 @@ export default function App() {
         for (const r of await remStore.due()) {
           await remStore.put({ ...r, fired: true });
           setReminders((x) => x.map((y) => (y.id === r.id ? { ...y, fired: true } : y)));
-          const jump = r.docId && r.sentenceId ? () => { const go = () => player.seek(r.sentenceId!, false); if (doc?.id === r.docId) go(); else openDoc(r.docId!); } : undefined;
+          const jump = r.docId && r.sentenceId ? () => goToReminderRef.current(r) : undefined;
           show(`⏰ ${r.message}`, 'info', jump ? { label: 'Go to place', run: jump } : undefined, 0);
           if ('Notification' in window && Notification.permission === 'granted') {
             try { new Notification('Murph Reader', { body: r.message, tag: r.id }); } catch (err) { console.warn('App: notification failed', { message: (err as Error).message }); }
@@ -293,7 +309,7 @@ export default function App() {
       } catch (err) { console.error('App: reminder check failed', { message: (err as Error).message }); }
     }, 10_000);
     return () => clearInterval(t);
-  }, [doc, player, openDoc, show]);
+  }, [show]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sleep timer
   useEffect(() => {
@@ -317,10 +333,17 @@ export default function App() {
     const end = currentSection?.end ?? seg.blocks.length;
     const text = seg.blocks.slice(start, end).map((b) => b.text).join('\n');
     const forTitle = currentSection?.title ?? doc.title;
+    const req = ++summaryReq.current; // a newer request or another document makes this one stale
     setPanel('summary');
     setSummary({ text: '', busy: true, forTitle });
-    try { setSummary({ text: await summarize(doc.title, text), busy: false, forTitle }); }
-    catch (err) { console.error('App.runSummary: failed', { chars: text.length, message: (err as Error).message }); setSummary(null); show("Couldn't get a summary from Qwen on the Murph server.", 'error'); }
+    try {
+      const out = await summarize(doc.title, text);
+      if (req === summaryReq.current && docIdRef.current === doc.id) setSummary({ text: out, busy: false, forTitle });
+    } catch (err) {
+      console.error('App.runSummary: failed', { chars: text.length, message: (err as Error).message });
+      if (req !== summaryReq.current) return;
+      setSummary(null); show("Couldn't get a summary from Qwen on the Murph server.", 'error');
+    }
   }, [seg, doc, currentSection, show]);
 
   const execute = useCallback(async (c: Command) => {
@@ -482,6 +505,7 @@ export default function App() {
               onDeleteHighlight={async (id) => { await hlStore.remove(id); setHighlights((x) => x.filter((y) => y.id !== id)); }}
               onAddReminder={(r) => addReminder(r.message, r.dueAt, r.linkToPosition)}
               onDeleteReminder={async (id) => { await remStore.remove(id); setReminders((x) => x.filter((y) => y.id !== id)); }}
+              onJumpReminder={goToReminder}
               onIcs={(r) => download(`reminder-${new Date(r.dueAt).toISOString().slice(0, 10)}.ics`, buildIcs({ ...r, docTitle: doc.title }), 'text/calendar')}
               onExport={exportNotes} onSummarize={runSummary} canSummarize={kokoroOnline} />
           )}

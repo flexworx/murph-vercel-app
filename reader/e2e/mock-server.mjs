@@ -4,11 +4,12 @@
 //   /api/llm/api/chat                                          (Ollama / Qwen)
 // "Speech" is a short tone whose length follows the text. Test hooks: POST /mock/stt (queue transcripts),
 // POST /mock/tts-down (make TTS fail), GET /mock/log.
+import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'dist');
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 const sttQueue = [];
 const log = { tts: 0, ttsChars: 0, stt: 0, llm: 0 };
 let ttsDown = false;
@@ -65,4 +66,4 @@ export function start(port = Number(process.env.PORT ?? 8787)) {
 }
 function json(res, o) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); }
 
-if (import.meta.url === `file://${process.argv[1]}`) start().then(() => console.log('mock Murph server on http://127.0.0.1:8787'));
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) start().then(() => console.log('mock Murph server on http://127.0.0.1:8787'));

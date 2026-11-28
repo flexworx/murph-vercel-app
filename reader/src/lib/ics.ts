@@ -14,6 +14,8 @@ export function fold(line: string): string {
   while (new TextEncoder().encode(rest).length > 75) {
     let cut = 75;
     while (new TextEncoder().encode(rest.slice(0, cut)).length > 75) cut--;
+    const c = rest.charCodeAt(cut - 1);
+    if (c >= 0xd800 && c <= 0xdbff) cut--; // don't split an emoji or other surrogate pair
     out.push(rest.slice(0, cut));
     rest = ' ' + rest.slice(cut);
   }

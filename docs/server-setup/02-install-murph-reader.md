@@ -97,7 +97,7 @@ If anything says **FAIL** or **STOP**, send Claude a screenshot of the last 30 l
 | Update to the newest version | `cd ~/murph-vercel-app && git pull && cd deploy && ./install.sh` |
 | Restart everything | `cd ~/murph-vercel-app/deploy && docker compose restart` |
 | See an engine's log | `docker compose logs --tail 100 kokoro` (or `whisper`, `ollama`, `web`) |
-| Use the bigger, smarter Qwen | edit `deploy/.env` → `LLM_MODEL=qwen3:32b`, then run `./install.sh` |
+| Use the bigger, smarter Qwen | `cd ~/murph-vercel-app/deploy && nano .env`, change the line to `LLM_MODEL=qwen3:32b`, save (Ctrl+O, Enter, Ctrl+X), then run `./install.sh` |
 
 Everything starts again by itself after a reboot.
 

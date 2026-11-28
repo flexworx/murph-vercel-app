@@ -49,6 +49,7 @@ export function DocumentView(props: {
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const lastManualScroll = useRef(0);
+  const programmaticUntil = useRef(0);
   const byIdIndex = useRef(new Map<string, number>());
   useEffect(() => {
     byIdIndex.current = new Map(props.seg.sentences.map((s) => [s.id, s.index]));
@@ -61,14 +62,20 @@ export function DocumentView(props: {
     const el = ref.current?.querySelector(`[data-sid="${props.activeId}"]`);
     if (el) {
       const r = el.getBoundingClientRect();
-      if (r.top < 90 || r.bottom > window.innerHeight - 170) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      if (r.top < 90 || r.bottom > window.innerHeight - 170) {
+        programmaticUntil.current = Date.now() + 1200; // our own smooth scroll isn't the reader scrolling
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
     }
   }, [props.activeId, props.autoScroll]);
 
   useEffect(() => {
     const mark = () => { lastManualScroll.current = Date.now(); };
+    // Any scroll we didn't start ourselves (wheel, touch, scrollbar, Page Down…) counts as the reader scrolling.
+    const onScroll = () => { if (Date.now() > programmaticUntil.current) mark(); };
     window.addEventListener('wheel', mark, { passive: true });
     window.addEventListener('touchmove', mark, { passive: true });
+    window.addEventListener('scroll', onScroll, { passive: true });
     const onSel = () => {
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed || !ref.current) return props.onSelectionChange(null);
@@ -80,7 +87,7 @@ export function DocumentView(props: {
       props.onSelectionChange({ startId: s, endId: e, text: sel.toString().trim().slice(0, 1000) });
     };
     document.addEventListener('selectionchange', onSel);
-    return () => { window.removeEventListener('wheel', mark); window.removeEventListener('touchmove', mark); document.removeEventListener('selectionchange', onSel); };
+    return () => { window.removeEventListener('wheel', mark); window.removeEventListener('touchmove', mark); window.removeEventListener('scroll', onScroll); document.removeEventListener('selectionchange', onSel); };
   }, [props.onSelectionChange]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Precomputed once per document / marks change, so each re-render is cheap and memoized blocks stay equal.

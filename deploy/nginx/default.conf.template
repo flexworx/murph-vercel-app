@@ -2,9 +2,12 @@
 # The engines are never published on the host; Tailscale Serve gives the only (HTTPS, tailnet-only) way in.
 # ${STT_MODEL} ${LLM_MODEL} ${DEFAULT_VOICE} and the upstream names are filled in at container start.
 
-upstream kokoro  { server ${KOKORO_UPSTREAM};  keepalive 8; }
-upstream whisper { server ${WHISPER_UPSTREAM}; keepalive 4; }
-upstream ollama  { server ${OLLAMA_UPSTREAM};  keepalive 4; }
+# Docker's DNS. `resolve` re-looks-up an engine's address if its container is recreated with a new IP,
+# so the app keeps working without restarting the web container (nginx 1.27.3+).
+resolver 127.0.0.11 valid=10s ipv6=off;
+upstream kokoro  { zone up_kokoro 64k;  server ${KOKORO_UPSTREAM} resolve;  keepalive 8; }
+upstream whisper { zone up_whisper 64k; server ${WHISPER_UPSTREAM} resolve; keepalive 4; }
+upstream ollama  { zone up_ollama 64k;  server ${OLLAMA_UPSTREAM} resolve;  keepalive 4; }
 
 server {
     listen 8080;

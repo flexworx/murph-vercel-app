@@ -33,6 +33,8 @@ const NUMBER_WORDS: Record<string, number> = {
 /** "one point five" → 1.5, "twenty three" → 23, "1.5" → 1.5. Returns null when there is no number. */
 export function parseNumber(s: string): number | null {
   const t = s.trim().toLowerCase().replace(/[x×]$/, '');
+  if (/^(a |an )?half( an?)?$/.test(t)) return 0.5; // "half an (hour)", "a half"
+  if (/^an?$/.test(t)) return 1; // "an (hour)"
   if (/^\d+(\.\d+)?$/.test(t)) return Number(t);
   const words = t.split(/[\s-]+/).filter(Boolean);
   if (!words.length) return null;

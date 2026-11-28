@@ -90,6 +90,7 @@ export class Player {
 
   play(): void {
     if (!this.doc || !this.doc.sentences.length) return;
+    if (this.announcing) this.cancelUtterance(); // Play during an announcement: stop it and read
     if (this._state === 'paused' && this.utt) { this.utt.resume(); this.setState('playing'); return; }
     if (this._state === 'playing' || this._state === 'loading') return;
     this.speakCurrent();
@@ -146,18 +147,29 @@ export class Player {
   }
 
   /** Says a short message (e.g. "You're on page 4") without moving the reading position. */
+  private announcing = false;
   async announce(text: string): Promise<void> {
+    this.announcing = true;
+    try { await this.announceInner(text); } finally { this.announcing = false; }
+  }
+  private async announceInner(text: string): Promise<void> {
     const wasPlaying = this._state === 'playing' || this._state === 'loading';
     if (wasPlaying) this.pause();
     this.cancelUtterance();
+    const gen = ++this.generation; // anything that moves the reader (seek, play, stop) bumps this
     await new Promise<void>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const done = () => { if (timer) clearTimeout(timer); timer = null; resolve(); };
       const u = this.provider.speak(text, this.voice, this._rate, {
         onStart: () => undefined, onBoundary: () => undefined,
-        onEnd: () => resolve(),
-        onError: (err) => { console.warn('Player.announce: failed', { message: err.message }); resolve(); },
+        onEnd: () => done(),
+        onError: (err) => { console.warn('Player.announce: failed', { message: err.message }); done(); },
       });
-      setTimeout(() => { u.cancel(); resolve(); }, 15_000);
+      this.utt = u; // so a seek or stop during the announcement cancels it like any utterance
+      timer = setTimeout(() => { if (this.utt === u) { u.cancel(); this.utt = null; } done(); }, 15_000);
     });
+    if (gen !== this.generation) return; // the user moved on during the announcement
+    this.utt = null;
     if (wasPlaying) this.speakCurrent(); else if (this._state !== 'idle') this.setState('paused');
   }
 

@@ -93,8 +93,10 @@ lspci -nnk -s 41:00.0
 A GPU can be grouped with other devices, and the VM can only take the GPU if those devices are free too. Replace `41:00.0` with **your slot**:
 ```bash
 GPU_SLOT=41:00.0
-for d in /sys/bus/pci/devices/0000:$GPU_SLOT/iommu_group/devices/*; do lspci -nnk -s ${d##*/}; echo; done
+case $GPU_SLOT in *:*:*) DEV=$GPU_SLOT ;; *) DEV=0000:$GPU_SLOT ;; esac
+for d in /sys/bus/pci/devices/$DEV/iommu_group/devices/*; do lspci -nnk -s ${d##*/}; echo; done
 ```
+(Your slot may be written with an extra `0000:` at the front, for example `0000:41:00.0`. Either form works.)
 ✅ **Checkpoint:** each device listed is one of these:
 - the NVIDIA card at your slot, showing `Kernel driver in use: vfio-pci`, or
 - a **PCI bridge** showing `Kernel driver in use: pcieport`, or showing no "Kernel driver in use" line at all. A bridge with **any other** driver counts as "anything else" below.

@@ -55,9 +55,12 @@ export const docs = {
     const all = await (await db()).getAllFromIndex('docs', 'openedAt');
     return all.reverse().slice(0, limit);
   },
+  /** Marks a document as just opened. One readwrite transaction, so a concurrent delete can't be undone. */
   async touch(id: string) {
-    const d = await docs.get(id);
-    if (d) await docs.put({ ...d, openedAt: Date.now() });
+    const tx = (await db()).transaction('docs', 'readwrite');
+    const d = await tx.store.get(id);
+    if (d) await tx.store.put({ ...d, openedAt: Date.now() });
+    await tx.done;
   },
   /** Deletes a document and everything attached to it. */
   async remove(id: string) {

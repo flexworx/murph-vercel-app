@@ -36,11 +36,15 @@ Documents, notes, highlights, reminders, reading positions and generated audio a
 ```bash
 cd reader
 npm ci
-npm run typecheck && npm test   # 55 unit tests
+npm run typecheck && npm test   # unit tests
 npm run build
-node e2e/mock-server.mjs &      # stand-in for the server, on :8787
-npm run dev                     # app on :5173, /api proxied to the stand-in
-npm run e2e                     # full browser test (needs Playwright + Chromium)
+
+# Try it locally (two terminals):
+node e2e/mock-server.mjs        # terminal 1: stand-in for the server, on :8787
+npm run dev                     # terminal 2: app on :5173, /api proxied to the stand-in
+
+# Full browser tests (stop the stand-in first; they start their own):
+npm run e2e                     # needs Playwright + Chromium
 ./e2e/nginx-check.sh            # same test through deploy/nginx (needs nginx)
 ```
 

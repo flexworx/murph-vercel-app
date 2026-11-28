@@ -2,6 +2,7 @@
 // Covers: TXT/MD/DOCX/120-page PDF import, play/pause/resume, live speed change, seek by click, highlights,
 // notes, persistence across reload, voice commands (fake microphone → Whisper stand-in), Qwen fallback,
 // page navigation, reminders, exports, and the switch to device voices when the voice server is down.
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { mkdirSync } from 'node:fs';
@@ -10,7 +11,7 @@ import { start } from './mock-server.mjs';
 // Playwright comes from the machine (pre-installed browser), or from devDependencies if you add it.
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 
-const here = path.dirname(new URL(import.meta.url).pathname);
+const here = path.dirname(fileURLToPath(import.meta.url));
 const fx = (f) => path.join(here, 'fixtures', f);
 const shots = process.env.SHOTS ?? path.join(here, 'screenshots');
 mkdirSync(shots, { recursive: true });
@@ -182,7 +183,8 @@ await step('Search finds matches and jumps to them', async () => {
   await page.locator('#search').fill('page 77');
   await page.getByText(/found/).waitFor();
   await page.locator('#search').press('Enter');
-  await waitFor(async () => (await page.locator('.s.current').first().textContent()).includes('page 77'), 3000, 'jump to match');
+  await waitFor(async () => ((await page.locator('.s.current').first().textContent().catch(() => '')) ?? '').toLowerCase().includes('page 77'), 3000,
+    `jump to match (current: ${await page.locator('.s.current').count()} × "${await page.locator('.s.current').first().textContent({ timeout: 500 }).catch(() => 'none')}", state ${await page.getByTestId('play').getAttribute('aria-label')})`);
 });
 await step('Export narration as MP3', async () => {
   await open('sample.md');

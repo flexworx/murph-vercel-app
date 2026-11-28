@@ -31,14 +31,20 @@ export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly service: 'tts' | 'stt' | 'llm') { super(message); }
 }
 
-export async function fetchWithTimeout(url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<Response> {
+/**
+ * fetch with a deadline that also covers reading the body: `read` runs inside the protected window,
+ * so a response whose body stalls still times out. An already-aborted caller signal aborts at once.
+ */
+export async function fetchWithTimeout<T>(url: string, init: RequestInit & { timeoutMs?: number }, read: (r: Response) => Promise<T>): Promise<T> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), init.timeoutMs ?? 30_000);
   const outer = init.signal;
   const onAbort = () => ctrl.abort();
-  outer?.addEventListener('abort', onAbort);
+  if (outer?.aborted) ctrl.abort();
+  else outer?.addEventListener('abort', onAbort);
   try {
-    return await fetch(url, { ...init, signal: ctrl.signal });
+    const r = await fetch(url, { ...init, signal: ctrl.signal });
+    return await read(r);
   } finally {
     clearTimeout(timer);
     outer?.removeEventListener('abort', onAbort);
@@ -56,22 +62,24 @@ export function describeVoice(id: string): KokoroVoice {
 }
 
 export async function listKokoroVoices(): Promise<KokoroVoice[]> {
-  const r = await fetchWithTimeout(`${TTS_BASE}/audio/voices`, { timeoutMs: 8000 });
-  if (!r.ok) throw new ApiError(`voices HTTP ${r.status}`, r.status, 'tts');
-  const j = (await r.json()) as { voices?: string[] };
+  const j = await fetchWithTimeout(`${TTS_BASE}/audio/voices`, { timeoutMs: 8000 }, async (r) => {
+    if (!r.ok) throw new ApiError(`voices HTTP ${r.status}`, r.status, 'tts');
+    return (await r.json()) as { voices?: string[] };
+  });
   return (j.voices ?? []).filter((v) => typeof v === 'string').map(describeVoice);
 }
 
 export async function synthesize(text: string, voice: string, signal?: AbortSignal): Promise<Blob> {
-  const r = await fetchWithTimeout(`${TTS_BASE}/audio/speech`, {
+  const blob = await fetchWithTimeout(`${TTS_BASE}/audio/speech`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: 'kokoro', input: text, voice, response_format: 'mp3', speed: 1, stream: false }),
     signal,
     timeoutMs: 45_000,
+  }, async (r) => {
+    if (!r.ok) throw new ApiError(`speech HTTP ${r.status}`, r.status, 'tts');
+    return r.blob();
   });
-  if (!r.ok) throw new ApiError(`speech HTTP ${r.status}`, r.status, 'tts');
-  const blob = await r.blob();
   if (blob.size < 100) throw new ApiError(`speech returned ${blob.size} bytes`, 502, 'tts');
   return blob;
 }
@@ -84,20 +92,22 @@ export async function transcribe(audio: Blob, model: string, prompt?: string): P
   form.append('language', 'en');
   form.append('response_format', 'json');
   if (prompt) form.append('prompt', prompt);
-  const r = await fetchWithTimeout(`${STT_BASE}/audio/transcriptions`, { method: 'POST', body: form, timeoutMs: 30_000 });
-  if (!r.ok) throw new ApiError(`transcription HTTP ${r.status}`, r.status, 'stt');
-  const j = (await r.json()) as { text?: string };
+  const j = await fetchWithTimeout(`${STT_BASE}/audio/transcriptions`, { method: 'POST', body: form, timeoutMs: 30_000 }, async (r) => {
+    if (!r.ok) throw new ApiError(`transcription HTTP ${r.status}`, r.status, 'stt');
+    return (await r.json()) as { text?: string };
+  });
   return (j.text ?? '').trim();
 }
 
 export async function chat(model: string, system: string, user: string, json: boolean, timeoutMs = 30_000): Promise<string> {
-  const r = await fetchWithTimeout(`${LLM_BASE}/chat`, {
+  const j = await fetchWithTimeout(`${LLM_BASE}/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ model, stream: false, think: false, keep_alive: '30m', format: json ? 'json' : undefined, options: { temperature: 0 }, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }),
     timeoutMs,
+  }, async (r) => {
+    if (!r.ok) throw new ApiError(`chat HTTP ${r.status}`, r.status, 'llm');
+    return (await r.json()) as { message?: { content?: string } };
   });
-  if (!r.ok) throw new ApiError(`chat HTTP ${r.status}`, r.status, 'llm');
-  const j = (await r.json()) as { message?: { content?: string } };
   return (j.message?.content ?? '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
 }

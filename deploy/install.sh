@@ -27,11 +27,15 @@ docker compose up -d
 say "Waiting for the app to answer"
 for i in $(seq 1 60); do curl -fs http://127.0.0.1:${WEB_PORT:-8080}/healthz >/dev/null && break; sleep 2; [ "$i" = 60 ] && fail "The app didn't start. Run: docker compose logs web"; done
 
+# The engines take a little while to start; retry instead of failing on the first try.
+retry() { local n=$1; shift; for i in $(seq 1 "$n"); do "$@" && return 0; sleep 5; done; return 1; }
+
 say "Downloading Qwen (${LLM_MODEL})"
-docker compose exec -T ollama ollama pull "${LLM_MODEL}"
+retry 24 docker compose exec -T ollama ollama pull "${LLM_MODEL}" \
+  || fail "Couldn't download Qwen. Run: docker compose logs ollama"
 
 say "Downloading the Whisper model (${STT_MODEL})"
-docker compose exec -T web wget -q -O- --post-data='' "http://whisper:8000/v1/models/${STT_MODEL}" >/dev/null \
+retry 24 docker compose exec -T web wget -q -O- --post-data='' "http://whisper:8000/v1/models/${STT_MODEL}" >/dev/null \
   || fail "Couldn't download the Whisper model. Run: docker compose logs whisper"
 
 say "Waiting for the Kokoro voices to load"

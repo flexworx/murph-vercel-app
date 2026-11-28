@@ -83,6 +83,7 @@ export class KokoroProvider implements SpeechProvider {
     let cancelled = false;
     let paused = false;
     let ready = false;
+    let curRate = rate;
     let url: string | null = null;
     let wordTimer: ReturnType<typeof setInterval> | null = null;
     const a = this.audio;
@@ -107,15 +108,16 @@ export class KokoroProvider implements SpeechProvider {
       if (cancelled) return;
       url = URL.createObjectURL(blob);
       a.src = url;
-      a.playbackRate = rate;
+      a.playbackRate = curRate; // the latest rate, even if it changed while the audio was loading
       a.onplaying = () => { cb.onStart(); if (!wordTimer) wordTimer = setInterval(tickWords, 120); };
       a.onended = () => { const d = a.duration; cleanup(); if (!cancelled) cb.onEnd(isFinite(d) ? d : 0); };
       a.onerror = () => { cleanup(); if (!cancelled) cb.onError(new Error(`audio element error ${a.error?.code ?? ''}`)); };
       ready = true;
       if (paused) return; // paused while loading: wait for resume()
       a.play().catch((err: Error) => {
+        // pause() during play() rejects with AbortError: that's the user pausing, not a failure.
+        if (cancelled || paused || err.name === 'AbortError') return;
         cleanup();
-        if (cancelled) return;
         // NotAllowedError: the browser wants a tap first (iPhone). Surface it so the UI shows a Play button.
         cb.onError(err);
       });
@@ -123,8 +125,8 @@ export class KokoroProvider implements SpeechProvider {
     return {
       cancel: () => { cancelled = true; a.pause(); cleanup(); a.removeAttribute('src'); a.load(); },
       pause: () => { paused = true; a.pause(); },
-      resume: () => { paused = false; if (ready) a.play().catch((err: Error) => cb.onError(err)); },
-      setRate: (r) => { a.playbackRate = r; },
+      resume: () => { paused = false; if (ready) a.play().catch((err: Error) => { if (!cancelled && !paused && err.name !== 'AbortError') cb.onError(err); }); },
+      setRate: (r) => { curRate = r; a.playbackRate = r; },
     };
   }
 }

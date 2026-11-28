@@ -37,6 +37,8 @@ export class VoiceListener {
   private state: ListenerState = 'off';
   private enabled = false;
   private busy = false;
+  /** Bumped by every start/stop, so late results from an older session are thrown away. */
+  private session = 0;
   constructor(private opts: ListenerOptions) {}
 
   private set(s: ListenerState) { if (s !== this.state) { this.state = s; this.opts.onState(s); } }
@@ -46,10 +48,13 @@ export class VoiceListener {
     if (!micSupported()) { this.opts.onError('Voice commands need a browser with microphone recording (Chrome, Edge, Safari 15+ or Firefox).'); this.set('error'); return; }
     if (!window.isSecureContext) { this.opts.onError('The microphone only works over HTTPS. Open the app at its https:// address (see the setup guide).'); this.set('error'); return; }
     this.enabled = true;
+    const session = ++this.session;
     this.set('starting');
+    let stream: MediaStream;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
     } catch (err) {
+      if (session !== this.session) return;
       this.enabled = false;
       const e = err as DOMException;
       console.error('VoiceListener.start: microphone refused', { name: e.name, message: e.message });
@@ -57,6 +62,12 @@ export class VoiceListener {
       this.set('error');
       return;
     }
+    if (session !== this.session || !this.enabled) {
+      // Voice commands were switched off while the permission prompt was open: release the mic at once.
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    this.stream = stream;
     this.ctx = new AudioContext();
     const src = this.ctx.createMediaStreamSource(this.stream);
     const analyser = this.ctx.createAnalyser();
@@ -70,6 +81,7 @@ export class VoiceListener {
 
   stop(): void {
     this.enabled = false;
+    this.session++;
     cancelAnimationFrame(this.raf);
     try { if (this.recorder?.state === 'recording') this.recorder.stop(); } catch (err) { console.warn('VoiceListener.stop: recorder stop failed', { message: (err as Error).message }); }
     this.recorder = null;
@@ -82,8 +94,9 @@ export class VoiceListener {
 
   private async restart() {
     this.stop();
+    const session = this.session;
     await new Promise((r) => setTimeout(r, 500));
-    await this.start();
+    if (session === this.session) await this.start(); // not if the user stopped or restarted meanwhile
   }
 
   private loop(analyser: AnalyserNode) {
@@ -110,9 +123,10 @@ export class VoiceListener {
         } else speakingSince = 0;
       } else if (this.recorder) {
         const silentFor = now - lastLoud;
-        const longEnough = now - recordingSince > MIN_SPEECH_MS + PREROLL_MS;
+        const spokeFor = lastLoud - (recordingSince + PREROLL_MS); // speech only, not the silence after it
+        const longEnough = spokeFor >= MIN_SPEECH_MS;
         if ((silentFor > END_SILENCE_MS && longEnough) || now - recordingSince > MAX_PHRASE_MS) {
-          this.endRecording(now - recordingSince);
+          this.endRecording(spokeFor);
           speakingSince = 0;
         } else if (silentFor > END_SILENCE_MS && !longEnough) {
           this.discardRecording();
@@ -154,6 +168,7 @@ export class VoiceListener {
     if (!r) return;
     this.busy = true;
     this.set('thinking');
+    const session = this.session;
     r.onstop = async () => {
       const blob = new Blob(this.chunks, { type: r.mimeType || 'audio/webm' });
       this.chunks = [];
@@ -161,13 +176,15 @@ export class VoiceListener {
         const { sttModel } = await serverConfig();
         // No prompt: Whisper can echo a prompt back on near-silence, which would look like a command.
         const text = await transcribe(blob, sttModel);
-        if (text && !/^\W*$/.test(text)) this.opts.onText(text);
+        // Voice commands were switched off while Whisper was working: drop the result.
+        if (session === this.session && text && !/^\W*$/.test(text)) this.opts.onText(text);
       } catch (err) {
+        if (session !== this.session) return;
         console.error('VoiceListener.endRecording: transcription failed', { ms: Math.round(ms), bytes: blob.size, message: (err as Error).message });
         this.opts.onError("Couldn't understand that: the speech-to-text service didn't answer.");
       } finally {
         this.busy = false;
-        if (this.enabled) this.set('listening');
+        if (this.enabled && session === this.session) this.set('listening');
       }
     };
     try { r.stop(); } catch (err) { console.warn('VoiceListener.endRecording: stop failed', { message: (err as Error).message }); this.busy = false; }
