@@ -60,7 +60,12 @@ Write down two things from **your** output (yours may differ from the example):
 ### A5. Reserve the GPU for virtual machines
 First, check whether this server already reserves other devices for VMs:
 ```bash
-cat /etc/modprobe.d/vfio.conf 2>/dev/null || echo "no existing vfio.conf"
+if [ -e /etc/modprobe.d/vfio.conf ] || [ -L /etc/modprobe.d/vfio.conf ]; then
+  echo "Existing vfio.conf: stop and ask for help."
+  cat /etc/modprobe.d/vfio.conf || echo "Could not read vfio.conf."
+else
+  echo "no existing vfio.conf"
+fi
 ```
 ✅ **Checkpoint:** it prints exactly `no existing vfio.conf`. If it prints **anything else**, stop and send me a screenshot. The next command would overwrite that file and could break another VM.
 
@@ -92,7 +97,7 @@ for d in /sys/bus/pci/devices/0000:$GPU_SLOT/iommu_group/devices/*; do lspci -nn
 ```
 ✅ **Checkpoint:** each device listed is one of these:
 - the NVIDIA card at your slot, showing `Kernel driver in use: vfio-pci`, or
-- a **PCI bridge** (these are fine).
+- a **PCI bridge** showing `Kernel driver in use: pcieport`, or showing no "Kernel driver in use" line at all. A bridge with **any other** driver counts as "anything else" below.
 
 If anything else appears, such as a network card, a disk controller or a USB controller, **stop and send me a screenshot**. Don't continue to Part B.
 
