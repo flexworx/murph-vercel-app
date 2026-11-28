@@ -1,0 +1,4 @@
+**/node_modules
+reader/dist
+reader/e2e/screenshots
+.git

@@ -1,4 +1,7 @@
 node_modules/
 dist/
 .env
-package-lock.json
+deploy/.env
+reader/e2e/screenshots/
+*.log
+.DS_Store

@@ -1,0 +1,33 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: reader
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.5
+          cache: npm
+          cache-dependency-path: reader/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Shell scripts parse
+        run: bash -n ../deploy/install.sh && bash -n ../deploy/smoke-test.sh && bash -n e2e/nginx-check.sh
+      - name: Install nginx and Playwright Chromium
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q nginx-light
+          npm install -g playwright@1.63.0
+          npx -y playwright@1.63.0 install --with-deps chromium
+      - name: End-to-end through the production nginx config
+        run: NODE_PATH="$(npm root -g)" ./e2e/nginx-check.sh
