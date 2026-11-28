@@ -1,0 +1,55 @@
+# Murph Reader on the R7625 VM (Ubuntu + NVIDIA L40S). Start with: ./install.sh  (see docs/server-setup/02-install-murph-reader.md)
+# Only the web container is published, and only on 127.0.0.1; Tailscale Serve exposes it over HTTPS to your own devices.
+name: murph-reader
+
+x-gpu: &gpu
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            capabilities: [gpu]
+
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    image: murph-reader-web:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:8080"
+    environment:
+      STT_MODEL: ${STT_MODEL:-deepdml/faster-whisper-large-v3-turbo-ct2}
+      LLM_MODEL: ${LLM_MODEL:-qwen3:14b}
+      DEFAULT_VOICE: ${DEFAULT_VOICE:-af_heart}
+    depends_on: [kokoro, whisper, ollama]
+
+  # Text-to-speech: Kokoro-82M (Apache-2.0), OpenAI-compatible API on :8880
+  kokoro:
+    image: ghcr.io/remsky/kokoro-fastapi-gpu:v0.10.0
+    restart: unless-stopped
+    <<: *gpu
+
+  # Speech-to-text: Whisper via Speaches (MIT), OpenAI-compatible API on :8000
+  whisper:
+    image: ghcr.io/speaches-ai/speaches:0.8.3-cuda
+    restart: unless-stopped
+    volumes:
+      - hf-hub-cache:/home/ubuntu/.cache/huggingface/hub
+    <<: *gpu
+
+  # Language model: Qwen3 (Apache-2.0) via Ollama (MIT) on :11434
+  ollama:
+    image: ollama/ollama:0.40.16
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m
+    volumes:
+      - ollama:/root/.ollama
+    <<: *gpu
+
+volumes:
+  hf-hub-cache:
+  ollama:
