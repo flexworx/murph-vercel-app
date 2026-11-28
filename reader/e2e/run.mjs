@@ -171,6 +171,18 @@ await step('120-page PDF opens without freezing; 12 chapters in Contents', async
   assert(await page.locator('.toc li').count() === 12, 'contents should list 12 chapters');
   await page.getByRole('button', { name: 'Close panel' }).click();
 });
+await step('Rotated (landscape) PDF: lines in order, margins dropped, repeated body text kept', async () => {
+  await open('rotated.pdf');
+  const texts = await page.locator('.document .s').allTextContents();
+  const all = texts.join(' ');
+  assert(!all.includes('Landscape Field Manual'), 'running header should be dropped');
+  assert(!/Page \d/.test(all), 'page footers should be dropped');
+  assert(texts.filter((t) => t.includes('Keep this warning on every page.')).length === 6, `warning kept ${texts.filter((t) => t.includes('Keep this warning')).length}/6`);
+  const i1 = texts.findIndex((t) => t.includes('Rotated page 3 begins here.'));
+  const i2 = texts.findIndex((t) => t.includes('It keeps reading in order on page 3.'));
+  assert(i1 >= 0 && i2 === i1 + 1, `lines out of order (${i1}, ${i2})`);
+  await open('big.pdf');
+});
 await step('Voice: "go to page 50" and "what page am I on"', async () => {
   await post('/mock/stt', ['go to page 50']);
   await page.getByTestId('mic').click();

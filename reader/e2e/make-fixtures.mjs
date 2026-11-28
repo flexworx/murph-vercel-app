@@ -83,6 +83,35 @@ const xref = Buffer.byteLength(pdf);
 pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root ${catalog} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
 writeFileSync(path.join(dir, 'big.pdf'), pdf);
 
+// 6 pages displayed in landscape (/Rotate 90) with text drawn rotated so it reads upright on screen.
+// Display (x, y-up) maps to user space as x_user = 612 - y_display, y_user = x_display.
+{
+  const objs = [];
+  const add = (s) => { objs.push(s); return objs.length; };
+  const catalog = add(null), pages = add(null), font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  const kids = [];
+  const at = (size, dx, dy, t) => `BT /F1 ${size} Tf 0 1 -1 0 ${612 - dy} ${dx} Tm (${esc(t)}) Tj ET`;
+  for (let n = 1; n <= 6; n++) {
+    const lines = [
+      at(9, 72, 590, 'Landscape Field Manual'),          // running header, top margin
+      at(11, 72, 500, `Rotated page ${n} begins here.`),
+      at(11, 72, 485, `It keeps reading in order on page ${n}.`),
+      at(11, 72, 300, 'Keep this warning on every page.'), // repeated body text, mid-page
+      at(9, 380, 20, `Page ${n}`),                         // footer, bottom margin
+    ].join('\n');
+    const content = add(`<< /Length ${Buffer.byteLength(lines)} >>\nstream\n${lines}\nendstream`);
+    kids.push(add(`<< /Type /Page /Parent ${pages} 0 R /MediaBox [0 0 612 792] /Rotate 90 /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${content} 0 R >>`));
+  }
+  objs[catalog - 1] = `<< /Type /Catalog /Pages ${pages} 0 R >>`;
+  objs[pages - 1] = `<< /Type /Pages /Kids [${kids.map((i) => `${i} 0 R`).join(' ')}] /Count ${kids.length} >>`;
+  let out = '%PDF-1.4\n';
+  const offs = [];
+  objs.forEach((o, i) => { offs.push(Buffer.byteLength(out)); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const x = Buffer.byteLength(out);
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root ${catalog} 0 R >>\nstartxref\n${x}\n%%EOF\n`;
+  writeFileSync(path.join(dir, 'rotated.pdf'), out);
+}
+
 // Fake microphone input: 1 s of tone (counts as speech), then 2.5 s of silence, looped by Chrome.
 const rate = 16000, secs = 3.5, n = rate * secs, buf = Buffer.alloc(44 + n * 2);
 buf.write('RIFF', 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write('WAVE', 8); buf.write('fmt ', 12); buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22);

@@ -17,12 +17,16 @@ export async function blocksFromPdf(data: ArrayBuffer, onProgress?: (page: numbe
       if (signal?.aborted) throw new DOMException('Import cancelled', 'AbortError');
       const page = await pdf.getPage(p);
       const content = await page.getTextContent();
-      const pageHeight = page.getViewport({ scale: 1 }).height;
+      // Positions are taken in the page's displayed orientation (rotation and crop box applied), with y
+      // measured up from the bottom, so rotated pages group into lines and margins correctly.
+      const viewport = page.getViewport({ scale: 1 });
+      const pageHeight = viewport.height;
       let cur: Line | null = null;
       for (const item of content.items) {
         if (!('str' in item)) continue;
-        const y = Math.round(item.transform[5]);
-        const h = Math.abs(item.height || item.transform[3]) || 10;
+        const [, vy] = viewport.convertToViewportPoint(item.transform[4], item.transform[5]);
+        const y = Math.round(pageHeight - vy);
+        const h = Math.abs(item.height || Math.hypot(item.transform[2], item.transform[3])) || 10;
         if (!cur || Math.abs(cur.y - y) > h * 0.4) {
           if (cur && cur.text.trim()) lines.push(cur);
           cur = { y, height: h, text: item.str, page: p, pageHeight };

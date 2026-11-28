@@ -159,13 +159,14 @@ export class Player {
     const gen = ++this.generation; // anything that moves the reader (seek, play, stop) bumps this
     await new Promise<void>((resolve) => {
       let timer: ReturnType<typeof setTimeout> | null = null;
-      const done = () => { if (timer) clearTimeout(timer); timer = null; resolve(); };
+      const done = () => { if (timer) clearTimeout(timer); timer = null; if (this.settleAnnouncement === done) this.settleAnnouncement = null; resolve(); };
       const u = this.provider.speak(text, this.voice, this._rate, {
         onStart: () => undefined, onBoundary: () => undefined,
         onEnd: () => done(),
         onError: (err) => { console.warn('Player.announce: failed', { message: err.message }); done(); },
       });
       this.utt = u; // so a seek or stop during the announcement cancels it like any utterance
+      this.settleAnnouncement = done;
       timer = setTimeout(() => { if (this.utt === u) { u.cancel(); this.utt = null; } done(); }, 15_000);
     });
     if (gen !== this.generation) return; // the user moved on during the announcement
@@ -173,7 +174,16 @@ export class Player {
     if (wasPlaying) this.speakCurrent(); else if (this._state !== 'idle') this.setState('paused');
   }
 
-  private cancelUtterance() { this.generation++; this.utt?.cancel(); this.utt = null; }
+  /** Settles a running announcement at once when it is cancelled (so `announcing` never lingers). */
+  private settleAnnouncement: (() => void) | null = null;
+  private cancelUtterance() {
+    this.generation++;
+    this.utt?.cancel();
+    this.utt = null;
+    const settle = this.settleAnnouncement;
+    this.settleAnnouncement = null;
+    settle?.();
+  }
   private restartCurrent() { this.cancelUtterance(); this.speakCurrent(); }
 
   private speakCurrent(): void {
